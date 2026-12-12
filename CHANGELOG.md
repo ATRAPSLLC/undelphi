@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.2
+
+A root form states the bytes of its stream, so a consumer can carve the
+form out of the binary as it stands. No API change breaks compatibility.
+
+### Added
+
+- **`DfmObject::stream`.** A root parsed by `DfmObject::parse` returns
+  the bytes of its whole stream, from the `TPF0` / `TPF1` magic through
+  the end of the root, as a slice of the buffer it was parsed from.
+  Bytes past the end of the root are not part of it, so a stream found
+  by the raw magic scan (`dfm::scan_streams`, the last pass of
+  `DelphiBinary::forms`) stops where the form does, not at the end of
+  the file. A child object, and a root parsed with `parse_body`, which
+  has no magic, return an empty slice. On the Delphi 6 and Delphi 13
+  Win32 / Win64 builds of `gtforms.exe`, each of the three forms' streams
+  is the run of the image the raw scan finds at the same offset, and it
+  re-parses to the same tree (`tests/programs.rs`).
+
 ## 0.5.1
 
 Bug-fix release. The classes the compiler synthesises - an anonymous

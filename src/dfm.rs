@@ -195,9 +195,20 @@ pub struct DfmObject<'a> {
     pub properties: Vec<DfmProperty<'a>>,
     /// Nested child components in declaration order.
     pub children: Vec<DfmObject<'a>>,
+    /// The bytes of the whole stream this object is the root of, from its
+    /// magic through the end of the root. Empty on a child object and on a
+    /// root parsed without its magic.
+    stream: &'a [u8],
 }
 
 impl<'a> DfmObject<'a> {
+    /// The bytes of the whole stream this object is the root of, from its
+    /// magic through the end of the root; empty on a child object.
+    #[inline]
+    pub fn stream(&self) -> &'a [u8] {
+        self.stream
+    }
+
     /// Class name without any `.`-prefix unit qualification (e.g.
     /// `TButton`), as `&str`. Lossily decoded; non-UTF-8 falls back to
     /// `"<non-ascii>"`.
@@ -471,7 +482,10 @@ impl<'a> DfmObject<'a> {
             return None;
         };
         let mut cur = Cursor::new(stream, 4);
-        let parsed = read_object(&mut cur, version_is_1);
+        let parsed = read_object(&mut cur, version_is_1).map(|mut root| {
+            root.stream = stream.get(..cur.pos).unwrap_or(stream);
+            root
+        });
         if parsed.is_none() {
             crate::__undelphi_trace_warn!(
                 len = stream.len(),
@@ -687,6 +701,7 @@ fn read_object_at<'a>(
         object_name,
         properties,
         children,
+        stream: &[],
     })
 }
 
@@ -997,6 +1012,35 @@ mod tests {
     fn as_text_non_textual() {
         assert!(DfmValue::Bool(true).as_text().is_none());
         assert!(DfmValue::Int(42).as_text().is_none());
+    }
+
+    #[test]
+    fn a_parsed_root_states_the_bytes_its_stream_occupies() {
+        let mut bytes = minimal_tpf0();
+        let stream_len = bytes.len();
+        // Bytes past the stream's end are not part of it: a raw scan hands the
+        // parser the rest of the file.
+        bytes.extend_from_slice(b"tail");
+        let root = DfmObject::parse(&bytes).expect("the stream parses");
+        assert_eq!(root.stream(), bytes.get(..stream_len).expect("in range"));
+        assert_eq!(root.stream().as_ptr(), bytes.as_ptr());
+    }
+
+    #[test]
+    fn a_child_object_states_no_stream() {
+        let bytes = build_min_stream();
+        let root = DfmObject::parse(&bytes).expect("the stream parses");
+        assert!(!root.stream().is_empty());
+        assert!(root.children.iter().all(|child| child.stream().is_empty()));
+    }
+
+    #[test]
+    fn a_root_parsed_without_its_magic_states_no_stream() {
+        let bytes = minimal_tpf0();
+        let body = bytes.get(4..).expect("past the magic");
+        let root = DfmObject::parse_body(body, false).expect("the body parses");
+        assert_eq!(root.class_name(), "TForm1");
+        assert!(root.stream().is_empty());
     }
 
     fn build_min_stream() -> Vec<u8> {

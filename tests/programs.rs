@@ -929,6 +929,42 @@ fn gtforms_tpf0_values() {
     }
 }
 
+/// Each form's `stream()` is the run of the image its resource holds: the
+/// raw magic scan, which never reads the resource directory, finds a stream
+/// of the same bytes at the same offset, and those bytes re-parse to the
+/// same root.
+#[test]
+fn form_streams_are_the_image_bytes_they_were_read_from() {
+    for b in BUILDS {
+        let data = b.sample("gtforms.exe");
+        let bin = DelphiBinary::parse(&data).expect("parse");
+        let scanned: HashMap<usize, usize> = undelphi::dfm::scan_streams(&data, usize::MAX)
+            .iter()
+            .map(|(offset, root)| (*offset, root.stream().len()))
+            .collect();
+
+        assert_eq!(bin.forms().len(), 3, "{b:?}");
+        for (name, form) in bin.forms() {
+            let stream = form.stream();
+            assert!(stream.starts_with(b"TPF0"), "{b:?} {name}");
+            let offset = (stream.as_ptr() as usize)
+                .checked_sub(data.as_ptr() as usize)
+                .expect("the stream lies in the image");
+            assert!(offset + stream.len() <= data.len(), "{b:?} {name}");
+            assert_eq!(scanned.get(&offset), Some(&stream.len()), "{b:?} {name}");
+
+            let again = DfmObject::parse(stream).expect("the stream re-parses");
+            assert_eq!(again.class_name(), form.class_name(), "{b:?} {name}");
+            assert_eq!(again.stream(), stream, "{b:?} {name}");
+            assert_eq!(again.walk().count(), form.walk().count(), "{b:?} {name}");
+            assert!(
+                form.walk().skip(1).all(|child| child.stream().is_empty()),
+                "{b:?} {name}"
+            );
+        }
+    }
+}
+
 #[test]
 fn runtime_package_and_its_client() {
     for b in BUILDS {
